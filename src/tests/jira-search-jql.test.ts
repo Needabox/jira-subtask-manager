@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { jiraIssues } from '@/services/jira/issues';
+import { jiraIssues, findTargetTransition } from '@/services/jira/issues';
+import { buildJqlFieldClause } from '@/services/jira/fields';
 import { JiraHttpClient } from '@/services/jira/client';
+import type { JiraIssue, JiraIssueTransition } from '@/types/jira';
 
 describe('Jira Cloud Search Migration (CHANGE-2046 /rest/api/3/search/jql)', () => {
   afterEach(() => {
@@ -131,5 +133,141 @@ describe('Jira Cloud Search Migration (CHANGE-2046 /rest/api/3/search/jql)', () 
 
     expect(capturedJqls[1]).not.toContain('duedate >=');
     expect(capturedJqls[1]).not.toContain('duedate <=');
+  });
+
+  it('adds Start Date day range clause and extraFields, while blocking JQL injection', async () => {
+    const capturedPayloads: Array<Record<string, unknown>> = [];
+    vi.spyOn(JiraHttpClient, 'post').mockImplementation(async (_endpoint, body) => {
+      capturedPayloads.push(body as Record<string, unknown>);
+      return { issues: [], isLast: true };
+    });
+
+    await jiraIssues.getMyAssignedSubtasks({
+      issueStartDate: '2026-11-24',
+      startDateJqlField: 'cf[10015]',
+      extraFields: ['customfield_10015'],
+    });
+
+    expect(String(capturedPayloads[0].jql)).toContain(
+      '(cf[10015] >= "2026-11-24" AND cf[10015] < "2026-11-25")'
+    );
+    expect(capturedPayloads[0].fields as string[]).toContain('customfield_10015');
+
+    // Malformed JQL field name must be ignored
+    await jiraIssues.getMyAssignedSubtasks({
+      issueStartDate: '2026-11-24',
+      startDateJqlField: 'cf[10015] OR 1=1',
+    });
+
+    expect(String(capturedPayloads[1].jql)).not.toContain('cf[10015]');
+  });
+
+  it('builds safe JQL field clauses from JiraField metadata', () => {
+    expect(
+      buildJqlFieldClause({
+        id: 'customfield_10015',
+        name: 'Start date',
+        custom: true,
+        clauseNames: ['cf[10015]', 'Start date'],
+      })
+    ).toBe('cf[10015]');
+
+    expect(
+      buildJqlFieldClause({
+        id: 'startDate',
+        name: 'Start date',
+        custom: false,
+        clauseNames: ['Start date'],
+      })
+    ).toBe('"Start date"');
+
+    expect(buildJqlFieldClause(null, 'customfield_10123')).toBe('cf[10123]');
+  });
+
+  it('selects exact and fallback transitions cleanly for In Progress and Done', () => {
+    const transitions: JiraIssueTransition[] = [
+      {
+        id: '21',
+        name: 'Review',
+        to: { id: '101', name: 'In Review', statusCategory: { id: 4, key: 'indeterminate', name: 'In Progress' } },
+      },
+      {
+        id: '31',
+        name: 'Start Progress',
+        to: { id: '3', name: 'In Progress', statusCategory: { id: 4, key: 'indeterminate', name: 'In Progress' } },
+      },
+      {
+        id: '41',
+        name: 'Complete Task',
+        to: { id: '10001', name: 'Done', statusCategory: { id: 3, key: 'done', name: 'Done' } },
+      },
+    ];
+
+    expect(findTargetTransition(transitions, 'in_progress')?.id).toBe('31');
+    expect(findTargetTransition(transitions, 'done')?.id).toBe('41');
+  });
+
+  it('executes bulkTransitionIssues with skip, update, and per-issue failure isolation', async () => {
+    const makeIssue = (key: string, statusId: string, statusName: string, categoryKey: string): JiraIssue => ({
+      id: key,
+      key,
+      self: '',
+      fields: {
+        summary: `Task ${key}`,
+        created: '2026-11-24T00:00:00.000Z',
+        status: {
+          id: statusId,
+          name: statusName,
+          statusCategory: { id: 1, key: categoryKey, name: statusName },
+        },
+      },
+    });
+
+    const getSpy = vi.spyOn(JiraHttpClient, 'get').mockImplementation(async (endpoint) => {
+      if (endpoint === '/issue/PROJ-1/transitions') {
+        return {
+          transitions: [
+            {
+              id: '31',
+              name: 'Done',
+              to: { id: '10001', name: 'Done', statusCategory: { id: 3, key: 'done', name: 'Done' } },
+            },
+          ],
+        };
+      }
+      if (endpoint === '/issue/PROJ-3/transitions') {
+        return {
+          transitions: [
+            {
+              id: '11',
+              name: 'To Do',
+              to: { id: '1', name: 'To Do', statusCategory: { id: 2, key: 'new', name: 'To Do' } },
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected GET ${endpoint}`);
+    });
+
+    const postSpy = vi.spyOn(JiraHttpClient, 'post').mockResolvedValue({});
+
+    const results = await jiraIssues.bulkTransitionIssues(
+      [
+        makeIssue('PROJ-1', '3', 'In Progress', 'indeterminate'),
+        makeIssue('PROJ-2', '10001', 'Done', 'done'),
+        makeIssue('PROJ-3', '3', 'In Progress', 'indeterminate'),
+      ],
+      'done',
+      { concurrency: 2 }
+    );
+
+    expect(results.map((r) => [r.issueKey, r.outcome])).toEqual([
+      ['PROJ-1', 'UPDATED'],
+      ['PROJ-2', 'SKIPPED'],
+      ['PROJ-3', 'FAILED'],
+    ]);
+    expect(getSpy).toHaveBeenCalledTimes(2); // PROJ-2 skipped before fetching transitions
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(postSpy).toHaveBeenCalledWith('/issue/PROJ-1/transitions', { transition: { id: '31' } });
   });
 });

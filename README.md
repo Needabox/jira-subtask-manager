@@ -19,11 +19,11 @@ Built with **React 18**, **TypeScript**, **Vite**, **Tailwind CSS**, **shadcn/ui
    - Partial success support: failures on individual rows do not abort subsequent rows.
    - Row-level execution logs with direct clickable Jira issue links.
 
-2. **My Assigned Tasks (Strictly Read-Only)**
-   - JQL query: `assignee = currentUser() AND issuetype in subTaskIssueTypes() ORDER BY duedate ASC`.
-   - Real-time search, status category filtering (`To Do`, `In Progress`, `Done`), priority filtering, and overdue indicators.
+2. **My Assigned Tasks**
+   - JQL query: `assignee = currentUser() AND issuetype in subTaskIssueTypes() ORDER BY duedate ASC, created DESC`.
+   - Real-time search, status category filtering (`To Do`, `In Progress`, `Done`), one-click `Start Date: Today` filter, due date range filtering, and overdue indicators.
    - Overdue calculation: `Due Date < Current Date` AND `Status Category != Completed`.
-   - Zero update/mutation controls (no edit, delete, reassign, or bulk update).
+   - Multi-select bulk status update to `In Progress` and `Done` via Jira issue transitions API with concurrency control and per-task result summary.
 
 3. **Persistent Local Import History**
    - Browser-side IndexedDB persistence using `idb`.

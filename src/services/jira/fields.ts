@@ -6,6 +6,37 @@ import { settingsRepo } from '../storage/settingsRepo';
 let allFieldsCache: JiraField[] | null = null;
 let cachedEpoch = -1;
 
+export function buildJqlFieldClause(
+  field: JiraField | null | undefined,
+  fallbackFieldId?: string | null
+): string | null {
+  const cfClause = field?.clauseNames?.find((c) => /^cf\[\d+\]$/i.test(c.trim()));
+  if (cfClause) {
+    return cfClause.trim().toLowerCase();
+  }
+
+  const rawId = (field?.id || fallbackFieldId || '').trim();
+  const customMatch = rawId.match(/^customfield_(\d+)$/i);
+  if (customMatch) {
+    return `cf[${customMatch[1]}]`;
+  }
+
+  const firstClause = field?.clauseNames?.[0]?.trim();
+  if (firstClause) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(firstClause)) {
+      return firstClause;
+    }
+    const clean = firstClause.replace(/["\\\r\n]/g, '');
+    return clean ? `"${clean}"` : null;
+  }
+
+  if (rawId && /^[A-Za-z_][A-Za-z0-9_]*$/.test(rawId)) {
+    return rawId;
+  }
+
+  return null;
+}
+
 export const jiraFields = {
   async getAllFields(): Promise<JiraField[]> {
     const epoch = jiraAuth.getSessionEpoch();
@@ -28,7 +59,7 @@ export const jiraFields = {
   },
 
   /**
-   * Resolves the Start Date custom field ID.
+   * Resolves the Start Date custom field ID and its safe JQL clause name.
    * Priority:
    * 1. Stored user setting (if explicitly configured)
    * 2. Auto-discovery from field definitions
@@ -36,6 +67,8 @@ export const jiraFields = {
   async resolveStartDateField(projectKey?: string, issueTypeId?: string): Promise<{
     fieldId: string | null;
     fieldName: string | null;
+    jqlClause: string | null;
+    field: JiraField | null;
     allCandidates: JiraField[];
   }> {
     const settings = await settingsRepo.getSettings();
@@ -61,11 +94,13 @@ export const jiraFields = {
 
     // Check user configured field
     if (settings.startDateCustomFieldId) {
-      const configured = fields.find((f) => f.id === settings.startDateCustomFieldId);
-      if (configured) {
+      const configured = fields.find((f) => f.id === settings.startDateCustomFieldId) || null;
+      if (configured || fields.length === 0) {
         return {
-          fieldId: configured.id,
-          fieldName: configured.name,
+          fieldId: configured?.id || settings.startDateCustomFieldId,
+          fieldName: configured?.name || settings.startDateCustomFieldName || settings.startDateCustomFieldId,
+          jqlClause: buildJqlFieldClause(configured, settings.startDateCustomFieldId),
+          field: configured,
           allCandidates: dateCandidates,
         };
       }
@@ -90,9 +125,12 @@ export const jiraFields = {
         });
 
         if (metaStartDate) {
+          const matchedField = fields.find((f) => f.id === metaStartDate.fieldId) || null;
           return {
             fieldId: metaStartDate.fieldId,
             fieldName: metaStartDate.name,
+            jqlClause: buildJqlFieldClause(matchedField, metaStartDate.fieldId),
+            field: matchedField,
             allCandidates: dateCandidates,
           };
         }
@@ -101,14 +139,23 @@ export const jiraFields = {
       }
     }
 
-    // Best candidate from global fields: exact "Start date"
-    const exactStart = dateCandidates.find(
-      (f) => f.name.toLowerCase() === 'start date' || f.name.toLowerCase() === 'startdate'
-    );
+    // Best candidate from global fields: exact "Start date" / "Tanggal mulai" / system startDate
+    const exactStart = dateCandidates.find((f) => {
+      const n = f.name.toLowerCase();
+      return (
+        n === 'start date' ||
+        n === 'startdate' ||
+        n === 'tanggal mulai' ||
+        f.id === 'startDate' ||
+        f.schema?.system === 'startDate'
+      );
+    });
     if (exactStart) {
       return {
         fieldId: exactStart.id,
         fieldName: exactStart.name,
+        jqlClause: buildJqlFieldClause(exactStart),
+        field: exactStart,
         allCandidates: dateCandidates,
       };
     }
@@ -121,6 +168,8 @@ export const jiraFields = {
       return {
         fieldId: partialMatch.id,
         fieldName: partialMatch.name,
+        jqlClause: buildJqlFieldClause(partialMatch),
+        field: partialMatch,
         allCandidates: dateCandidates,
       };
     }
@@ -128,6 +177,8 @@ export const jiraFields = {
     return {
       fieldId: null,
       fieldName: null,
+      jqlClause: null,
+      field: null,
       allCandidates: dateCandidates,
     };
   },

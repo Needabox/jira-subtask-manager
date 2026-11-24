@@ -127,3 +127,19 @@ export interface JiraCreateIssuePayload {
     [customFieldKey: string]: unknown;
   };
 }
+
+export interface JiraIssueTransition {
+  id: string;
+  name: string;
+  to: JiraStatus;
+  hasScreen?: boolean;
+  isGlobal?: boolean;
+  isInitial?: boolean;
+  isAvailable?: boolean;
+  isConditional?: boolean;
+}
+
+export interface JiraTransitionsResponse {
+  transitions: JiraIssueTransition[];
+}
+
