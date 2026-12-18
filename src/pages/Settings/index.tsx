@@ -28,6 +28,9 @@ import {
   Lock,
 } from 'lucide-react';
 
+const DEFAULT_JIRA_SITE_URL = 'https://yakinbisa.atlassian.net';
+const DEFAULT_ATLASSIAN_EMAIL = 'mrafli@pnm.co.id';
+
 export const SettingsPage: React.FC = () => {
   const {
     isConnected,
@@ -55,8 +58,8 @@ export const SettingsPage: React.FC = () => {
   const [isScanningFields, setIsScanningFields] = useState(false);
 
   // Connection Form State (submitted directly to server proxy, never saved in browser storage)
-  const [siteInput, setSiteInput] = useState(siteUrl || '');
-  const [emailInput, setEmailInput] = useState('');
+  const siteInput = DEFAULT_JIRA_SITE_URL;
+  const [emailInput, setEmailInput] = useState(DEFAULT_ATLASSIAN_EMAIL);
   const [apiTokenInput, setApiTokenInput] = useState('');
   const [isConnecting, setIsConnecting] = useState(false);
   const [isSwitchingSite, setIsSwitchingSite] = useState(false);
@@ -157,7 +160,7 @@ export const SettingsPage: React.FC = () => {
 
       // Clear sensitive input immediately from React memory
       setApiTokenInput('');
-      setEmailInput('');
+      setEmailInput(DEFAULT_ATLASSIAN_EMAIL);
       setIsConnecting(false);
     } catch (err: unknown) {
       setConnectionError(
@@ -483,9 +486,10 @@ export const SettingsPage: React.FC = () => {
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold">Jira Site URL</label>
                     <Input
-                      placeholder="https://your-company.atlassian.net"
+                      placeholder={DEFAULT_JIRA_SITE_URL}
                       value={siteInput}
-                      onChange={(e) => setSiteInput(e.target.value)}
+                      disabled
+                      readOnly
                       className="text-xs"
                       required
                     />
